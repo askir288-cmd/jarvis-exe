@@ -1,6 +1,7 @@
 import datetime
 import math
 import os
+import queue
 import tkinter as tk
 from tkinter import ttk
 import config
@@ -155,6 +156,7 @@ class JarvisHUD:
         self._closing = False
         self._anim_after_id = None
         self._stats_after_id = None
+        self._ui_queue: queue.Queue = queue.Queue()
 
         self.angle = 0
         self.core_color = "#00f0ff"
@@ -251,6 +253,24 @@ class JarvisHUD:
             except ValueError:
                 pass
 
+    def _drain_ui_queue(self):
+        processed = 0
+        while processed < 64:
+            try:
+                item = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            processed += 1
+            kind = item[0]
+            if kind == "audio":
+                self.audio_level = item[1]
+            elif kind == "state":
+                _, status, color, reply_text = item
+                self.status_var.set(f"STATUS: {status}")
+                self.core_color = color
+                if reply_text is not None:
+                    self.reply_var.set(reply_text)
+
     def _project_3d(self, x, y, z, rad, cx, cy):
         rx = x * math.cos(rad) - z * math.sin(rad)
         rz = x * math.sin(rad) + z * math.cos(rad)
@@ -264,6 +284,7 @@ class JarvisHUD:
         if self._closing:
             return
         try:
+            self._drain_ui_queue()
             self.holo_canvas.delete("all")
             c = self.core_color if isinstance(self.core_color, str) and self.core_color.startswith("#") else "#00f0ff"
             level = max(0.0, min(1.0, float(self.audio_level)))
@@ -342,20 +363,20 @@ class JarvisHUD:
         except Exception as exc:
             print(f"[HUD ANIM ERROR] {exc}")
         finally:
-            if not self._closing and self.root.winfo_exists():
+            if not self._closing:
                 self._anim_after_id = self.root.after(45, self._animate_visuals)
 
     def _update_stats(self):
         if self._closing:
             return
         try:
-            cpu = win_system.get_cpu_usage()
-            ram = win_system.get_ram_usage()
+            cpu = float(win_system.get_cpu_usage() or 0)
+            ram = float(win_system.get_ram_usage() or 0)
             now = datetime.datetime.now().strftime("%H:%M:%S")
 
             self.time_var.set(now)
-            self.cpu_var.set(f"CPU LOAD: {cpu}%")
-            self.ram_var.set(f"RAM LOAD: {ram}%")
+            self.cpu_var.set(f"CPU LOAD: {cpu:.0f}%")
+            self.ram_var.set(f"RAM LOAD: {ram:.0f}%")
 
             width = self.cpu_canvas.winfo_width() or 382
             self.cpu_canvas.coords(self.cpu_bar, 0, 0, max(0, int(width * cpu / 100)), 7)
@@ -363,28 +384,19 @@ class JarvisHUD:
         except Exception as exc:
             print(f"[HUD STATS ERROR] {exc}")
         finally:
-            if not self._closing and self.root.winfo_exists():
+            if not self._closing:
                 self._stats_after_id = self.root.after(1000, self._update_stats)
 
     def set_audio_level(self, level: float):
-        def _apply():
-            if not self._closing and self.root.winfo_exists():
-                self.audio_level = max(0.0, min(1.0, float(level)))
-
-        if not self._closing and self.root.winfo_exists():
-            self.root.after(0, _apply)
+        if self._closing:
+            return
+        val = max(0.0, min(1.0, float(level)))
+        self._ui_queue.put(("audio", val))
 
     def set_state(self, status: str, color: str = "#00f0ff", reply_text: str | None = None):
-        def _apply():
-            if self._closing or not self.root.winfo_exists():
-                return
-            self.status_var.set(f"STATUS: {status}")
-            self.core_color = color
-            if reply_text is not None:
-                self.reply_var.set(reply_text)
-
-        if not self._closing and self.root.winfo_exists():
-            self.root.after(0, _apply)
+        if self._closing:
+            return
+        self._ui_queue.put(("state", status, color, reply_text))
 
     def force_quit(self):
         self._closing = True
