@@ -1,4 +1,4 @@
 MIC_INDEX = None
-WAKE_WORD = "джарвис"       # Слово, на которое он откликается (можешь поменять)
-REQUIRE_WAKE_WORD = True    # True = отвечает только когда позовёшь по имени
-DISTRACTION_TIMEOUT = 60    # Секунд до того, как он сам позовёт тебя работать
+WAKE_WORD = "джарвис"
+REQUIRE_WAKE_WORD = True
+DISTRACTION_TIMEOUT = 60
