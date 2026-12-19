@@ -1,85 +1,70 @@
 import re
-import time
 import threading
-import config
+from core.ai_engine import JarvisAIEngine
+from core.memory import ConversationMemory
+from core.monitor import JarvisMonitor
+from core import protocols
 from hud import JarvisHUD
-from core import win_system, win_voice, ai_engine, protocols, memory
 
-DISTRACTIONS = ["youtube", "кинопоиск", "netflix", "twitch", "vlc", "фильм", "сериал", "steam", "dota", "cs2"]
 
-def handle_jarvis_reply(reply: str, hud: JarvisHUD):
-    mem_matches = re.findall(r"\[MEM:(.*?)\]", reply)
-    for fact in mem_matches:
-        memory.save_fact(fact)
-    reply = re.sub(r"\[MEM:.*?\]", "", reply).strip()
+def route_command(text: str, ai: JarvisAIEngine, hud: JarvisHUD, monitor: JarvisMonitor) -> str:
+    low = text.strip().lower()
 
-    act_match = re.search(r"\[ACT:([A-Z_]+)(?:\|(.*?))?\]", reply)
-    status_override = None
-    color_override = "#ffaa00"
+    if low.startswith("протокол "):
+        name = text.split(" ", 1)[1]
+        return protocols.run_protocol(name, hud=hud)
 
-    if act_match:
-        act_type = act_match.group(1)
-        act_arg = act_match.group(2) or ""
-        reply = re.sub(r"\[ACT:.*?\]", "", reply).strip()
+    if low.startswith("запиши ") or low.startswith("заметка "):
+        note_text = text.split(" ", 1)[1]
+        return protocols.add_note(note_text)
 
-        def _speak_callback(msg):
-            hud.set_state("СООБЩЕНИЕ", "#00f0ff", msg)
-            win_voice.speak(msg)
+    if low in {"покажи заметки", "мои заметки"}:
+        return protocols.list_notes()
 
-        if reply:
-            hud.set_state("ВЫПОЛНЯЮ...", "#ff4444", reply)
-            win_voice.speak(reply)
+    if "скрин" in low:
+        return protocols.take_screenshot()
 
-        status_override = protocols.execute_action(act_type, act_arg, on_speak=_speak_callback)
-        hud.set_state(status_override or "ГОТОВО", "#ff4444")
-        return
+    if "буфер" in low:
+        clip = protocols.get_clipboard_text()
+        return ai.ask(f"Проанализируй содержимое буфера обмена пользователя:\n{clip}")
 
-    hud.set_state("ГОВОРЮ...", color_override, reply)
-    win_voice.speak(reply)
+    m = re.search(r"таймер(?:\s+на)?\s+(\d+)\s*(сек|с|мин|м)?", low)
+    if m:
+        val = int(m.group(1))
+        unit = m.group(2) or "сек"
+        seconds = val * 60 if unit.startswith("м") else val
+        return monitor.add_timer(seconds, text)
 
-def voice_worker(hud: JarvisHUD):
-    welcome = "Все системы в норме, сэр. Управление Windows и метеорадар подключены."
-    hud.set_state("ОНЛАЙН", "#00f0ff", welcome)
-    win_voice.speak(welcome)
+    return ai.ask(text)
 
-    while True:
-        hud.set_state("СЛУШАЮ...", "#00f0ff")
-        text = win_voice.listen()
-        if not text:
-            continue
 
-        lower_text = text.lower()
-        if config.REQUIRE_WAKE_WORD and config.WAKE_WORD not in lower_text:
-            continue
+def main():
+    memory = ConversationMemory()
+    ai = JarvisAIEngine(memory=memory)
+    hud = JarvisHUD()
 
-        hud.set_state("ОБРАБОТКА...", "#70ff90", f"Вы: {text}")
-        reply = ai_engine.ask_jarvis(text)
-        handle_jarvis_reply(reply, hud)
+    monitor = JarvisMonitor(hud=hud, memory=memory)
+    briefing = monitor.startup_briefing()
+    hud.set_state("ONLINE", "#00f0ff", briefing)
+    monitor.start()
 
-def watcher_worker(hud: JarvisHUD):
-    start_time = None
-    warned = False
-    while True:
-        time.sleep(5)
-        title = win_system.get_active_window_title()
-        if any(word in title for word in DISTRACTIONS):
-            if start_time is None:
-                start_time = time.time()
-            elif (time.time() - start_time >= config.DISTRACTION_TIMEOUT) and not warned:
-                warned = True
-                hud.set_state("ИНИЦИАТИВА...", "#ffaa00")
-                prompt = (
-                    f"Системное уведомление: пользователь уже долго смотрит или играет в '{title}'. "
-                    "Обратись первым, подшути и предложи включить протокол разработчика."
-                )
-                reply = ai_engine.ask_jarvis(prompt)
-                handle_jarvis_reply(reply, hud)
-        else:
-            start_time = None
-            warned = False
+    def handle_user_input(user_text: str):
+        def _worker():
+            hud.set_state("THINKING", "#70ff90", "Анализирую запрос...")
+            reply = route_command(user_text, ai, hud, monitor)
+            hud.set_state("ONLINE", "#00f0ff", reply)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # Пример: если в hud.py добавишь поле ввода entry и кнопку/Enter:
+    # entry.bind("<Return>", lambda e: (handle_user_input(entry.get()), entry.delete(0, "end")))
+    hud.submit_callback = handle_user_input
+
+    try:
+        hud.run()
+    finally:
+        monitor.stop()
+
 
 if __name__ == "__main__":
-    hud = JarvisHUD()
-    threading.Thread(target=voice_worker, args=(hud,), daemon=True).start()
-    threading.Thread(target=watcher_worker, args=(hud,), daemon=True).start()
-    hud.run()
+    main()
