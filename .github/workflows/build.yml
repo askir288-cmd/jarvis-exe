@@ -23,7 +23,7 @@ jobs:
 
       - name: Build EXE
         run: |
-          pyinstaller --noconsole --onefile --name "JARVIS" main.py
+          pyinstaller --noconsole --onefile --paths . --hidden-import=core.win_system --hidden-import=core.win_voice --hidden-import=core.ai_engine --hidden-import=core.protocols --hidden-import=core.memory --name "JARVIS" main.py
 
       - name: Upload JARVIS.exe
         uses: actions/upload-artifact@v4
