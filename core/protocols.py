@@ -1,4 +1,5 @@
 import ctypes
+import json
 import os
 import threading
 import time
@@ -24,9 +25,17 @@ VK_VOLUME_MUTE = 0xAD
 VK_VOLUME_DOWN = 0xAE
 VK_VOLUME_UP = 0xAF
 
-# Команды состояния окон Windows
 SW_MINIMIZE = 6
 SW_MAXIMIZE = 3
+
+WMO_CODES = {
+    0: "ясно", 1: "преимущественно ясно", 2: "переменная облачность", 3: "пасмурно",
+    45: "туман", 48: "изморозь", 51: "слабая морось", 53: "морось", 55: "сильная морось",
+    61: "небольшой дождь", 63: "дождь", 65: "сильный дождь",
+    71: "небольшой снег", 73: "снег", 75: "сильный снег", 77: "снежные зёрна",
+    80: "ливень", 81: "сильный ливень", 85: "снегопад", 86: "сильный снегопад",
+    95: "гроза", 96: "гроза с градом"
+}
 
 def _press_key(hex_key):
     user32.keybd_event(hex_key, 0, 0, 0)
@@ -48,16 +57,41 @@ def set_volume_level(percent: int):
         _press_key(VK_VOLUME_UP)
 
 def get_weather(city: str = "") -> str:
+    target_city = city.strip() or "Новокузнецк"
     try:
-        encoded_city = urllib.parse.quote(city.strip())
-        # Формат: город, состояние, температура, ощущается как, ветер
-        url = f"https://wttr.in{encoded_city}?format=%l:+%C,+%t+(ощущается+как+%f),+ветер+%w&lang=ru"
-        req = urllib.request.Request(url, headers={"User-Agent": "curl/7.68.0"})
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            info = resp.read().decode("utf-8").strip()
-            return f"Сэр, по данным метеослужбы: {info}."
+        # 1. Находим координаты города через Open-Meteo Geocoding
+        q = urllib.parse.quote(target_city)
+        geo_url = f"https://open-meteo.com{q}&count=1&language=ru&format=json"
+        req_geo = urllib.request.Request(geo_url, headers={"User-Agent": "JarvisHUD/2.0"})
+        with urllib.request.urlopen(req_geo, timeout=10) as resp:
+            geo_data = json.loads(resp.read().decode("utf-8"))
+
+        if not geo_data.get("results"):
+            return f"Сэр, город {target_city} не найден на метеокарте."
+
+        loc = geo_data["results"][0]
+        lat, lon, city_name = loc["latitude"], loc["longitude"], loc["name"]
+
+        # 2. Запрашиваем текущую погоду по координатам
+        w_url = (
+            f"https://open-meteo.com?"
+            f"latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&wind_speed_unit=ms"
+        )
+        req_w = urllib.request.Request(w_url, headers={"User-Agent": "JarvisHUD/2.0"})
+        with urllib.request.urlopen(req_w, timeout=10) as resp:
+            w_data = json.loads(resp.read().decode("utf-8"))
+
+        curr = w_data["current"]
+        temp = round(curr["temperature_2m"])
+        feels = round(curr["apparent_temperature"])
+        wind = round(curr["wind_speed_10m"])
+        desc = WMO_CODES.get(curr["weather_code"], "без существенных осадков")
+
+        sign_t = "+" if temp > 0 else ""
+        sign_f = "+" if feels > 0 else ""
+        return f"Сэр, в городе {city_name} сейчас {desc}, температура {sign_t}{temp} градусов, ощущается как {sign_f}{feels}, ветер {wind} метров в секунду."
     except Exception:
-        return "Сэр, не удалось получить сводку погоды. Проверьте подключение к сети."
+        return "Сэр, метеодатчики временно недоступны."
 
 def execute_action(action_type: str, arg: str = "", on_speak=None) -> str:
     act = action_type.upper()
