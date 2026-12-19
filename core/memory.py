@@ -1,35 +1,68 @@
 import json
 import os
-import sys
+from pathlib import Path
 
-def _get_memory_path() -> str:
-    if getattr(sys, 'frozen', False):
-        base_dir = os.path.dirname(sys.executable)
-    else:
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base_dir, "jarvis_memory.json")
 
-def load_facts() -> list[str]:
-    path = _get_memory_path()
-    if not os.path.exists(path):
-        return []
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return []
+class ConversationMemory:
+    def __init__(self, path: str = "data/memory.json", max_messages: int = 16):
+        self.path = Path(path)
+        self.max_messages = max_messages
+        self.data = {
+            "user_profile": {
+                "role_note": "Пользователь разрабатывает и настраивает проекты, ценит живой диалог и практичные идеи.",
+                "preferences": [],
+            },
+            "messages": [],  # [{"role": "user" | "assistant", "content": "..."}]
+        }
+        self._load()
 
-def save_fact(fact: str):
-    fact = fact.strip()
-    if not fact:
-        return
-    facts = load_facts()
-    if fact not in facts:
-        facts.append(fact)
-        if len(facts) > 30:
-            facts.pop(0)
+    def _load(self):
+        if not self.path.exists():
+            return
         try:
-            with open(_get_memory_path(), "w", encoding="utf-8") as f:
-                json.dump(facts, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if isinstance(raw.get("user_profile"), dict):
+                    self.data["user_profile"].update(raw["user_profile"])
+                if isinstance(raw.get("messages"), list):
+                    self.data["messages"] = raw["messages"][-self.max_messages :]
+        except Exception as exc:
+            print(f"[MEMORY LOAD ERROR] {exc}")
+
+    def save(self):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = self.path.with_suffix(".tmp")
+            tmp_path.write_text(
+                json.dumps(self.data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(tmp_path, self.path)
+        except Exception as exc:
+            print(f"[MEMORY SAVE ERROR] {exc}")
+
+    def add_message(self, role: str, content: str):
+        if role not in ("user", "assistant") or not content:
+            return
+        self.data["messages"].append({"role": role, "content": content.strip()})
+        self.data["messages"] = self.data["messages"][-self.max_messages :]
+        self.save()
+
+    def get_history(self) -> list[dict[str, str]]:
+        return list(self.data["messages"])
+
+    def add_preference(self, note: str):
+        note = note.strip()
+        if note and note not in self.data["user_profile"]["preferences"]:
+            self.data["user_profile"]["preferences"].append(note)
+            self.save()
+
+    def clear(self):
+        self.data["messages"] = []
+        self.save()
+
+    def profile_summary(self) -> str:
+        prefs = self.data["user_profile"].get("preferences") or []
+        prefs_text = "; ".join(prefs[-8:]) if prefs else "пока не зафиксированы"
+        role_note = self.data["user_profile"].get("role_note", "")
+        return f"{role_note} Заметки: {prefs_text}."
