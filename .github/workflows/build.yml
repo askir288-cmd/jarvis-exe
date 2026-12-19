@@ -26,18 +26,18 @@ jobs:
         run: python make_icon.py
 
       - name: Build EXE
+        shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean --noconsole --onefile ^
-            --icon=jarvis.ico ^
-            --paths . ^
-            --collect-all google.genai ^
-            --collect-submodules core ^
-            --hidden-import=core.win_system ^
-            --hidden-import=core.win_voice ^
-            --hidden-import=core.ai_engine ^
-            --hidden-import=core.protocols ^
-            --hidden-import=core.memory ^
-            --hidden-import=core.monitor ^
+          pyinstaller --noconfirm --clean --noconsole --onefile `
+            --icon=jarvis.ico `
+            --paths . `
+            --collect-submodules core `
+            --hidden-import=core.win_system `
+            --hidden-import=core.win_voice `
+            --hidden-import=core.ai_engine `
+            --hidden-import=core.protocols `
+            --hidden-import=core.memory `
+            --hidden-import=core.monitor `
             --name "JARVIS" main.py
 
       - name: Upload JARVIS.exe
