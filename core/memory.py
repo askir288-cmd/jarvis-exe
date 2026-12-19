@@ -3,7 +3,6 @@ import os
 import sys
 
 def _get_memory_path() -> str:
-    # Находит папку рядом с .exe или скриптом
     if getattr(sys, 'frozen', False):
         base_dir = os.path.dirname(sys.executable)
     else:
@@ -27,7 +26,6 @@ def save_fact(fact: str):
     facts = load_facts()
     if fact not in facts:
         facts.append(fact)
-        # Храним до 30 важных фактов
         if len(facts) > 30:
             facts.pop(0)
         try:
