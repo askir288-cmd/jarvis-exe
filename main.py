@@ -13,27 +13,32 @@ def handle_jarvis_reply(reply: str, hud: JarvisHUD):
         memory.save_fact(fact)
     reply = re.sub(r"\[MEM:.*?\]", "", reply).strip()
 
-    act_match = re.search(r"\[ACT:([A-Z]+)(?:\|(.*?))?\]", reply)
+    act_match = re.search(r"\[ACT:([A-Z_]+)(?:\|(.*?))?\]", reply)
     status_override = None
     color_override = "#ffaa00"
 
     if act_match:
         act_type = act_match.group(1)
         act_arg = act_match.group(2) or ""
-        
-        def _timer_callback(msg):
-            hud.set_state("ТАЙМЕР ЗАВЕРШЁН", "#ff4444", msg)
-            win_voice.speak(msg)
-
-        status_override = protocols.execute_action(act_type, act_arg, on_timer_done=_timer_callback)
-        color_override = "#ff4444"
         reply = re.sub(r"\[ACT:.*?\]", "", reply).strip()
 
-    hud.set_state(status_override or "ГОВОРЮ...", color_override, reply)
+        def _speak_callback(msg):
+            hud.set_state("СООБЩЕНИЕ", "#00f0ff", msg)
+            win_voice.speak(msg)
+
+        if reply:
+            hud.set_state("ВЫПОЛНЯЮ...", "#ff4444", reply)
+            win_voice.speak(reply)
+
+        status_override = protocols.execute_action(act_type, act_arg, on_speak=_speak_callback)
+        hud.set_state(status_override or "ГОТОВО", "#ff4444")
+        return
+
+    hud.set_state("ГОВОРЮ...", color_override, reply)
     win_voice.speak(reply)
 
 def voice_worker(hud: JarvisHUD):
-    welcome = "Все системы в норме, сэр. Реактор запущен, я к вашим услугам."
+    welcome = "Все системы в норме, сэр. Управление Windows и метеорадар подключены."
     hud.set_state("ОНЛАЙН", "#00f0ff", welcome)
     win_voice.speak(welcome)
 
