@@ -71,12 +71,12 @@ def execute_action(action_type: str, arg: str = "", on_timer_done=None) -> str:
 
     elif action_type == "SEARCH" and arg:
         q = urllib.parse.quote(arg)
-        webbrowser.open(f"https://google.com{q}")
+        webbrowser.open("https://" + "google.com" + q)
         return f"ПОИСК: {arg[:20]}"
 
     elif action_type == "YOUTUBE" and arg:
         q = urllib.parse.quote(arg)
-        webbrowser.open(f"https://youtube.com{q}")
+        webbrowser.open("https://" + "youtube.com" + q)
         return f"YOUTUBE: {arg[:20]}"
 
     elif action_type == "TIMER" and arg.isdigit():
