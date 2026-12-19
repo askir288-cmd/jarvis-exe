@@ -1,24 +1,24 @@
-import urllib.parse
-import urllib.request
+from g4f.client import Client
 from core import memory
 
 BASE_PROMPT = (
-    "Ты — ДЖАРВИС, умный ИИ-ассистент для Windows. "
-    "Отвечай кратко (1-2 предложения), с лёгкой иронией, обращайся «сэр». "
-    "Если пользователь долго смотрит фильм или играет, предложи заняться делами.\n"
-    "Если нужно выполнить действие, начни ответ строго с тега:\n"
-    "[ACT:DEV] - протокол разработчика (кодить, GitHub)\n"
-    "[ACT:GAME] - игровой режим (Steam, игры)\n"
-    "[ACT:CHILL] - режим отдыха (YouTube)\n"
-    "[ACT:STEALTH] - стелс-режим (свернуть всё, убрать звук)\n"
-    "[ACT:CLEAN] - очистка памяти\n"
-    "[ACT:LOCK] - заблокировать ПК\n"
-    "[ACT:SEARCH|запрос] - поиск в Google\n"
-    "[ACT:YOUTUBE|запрос] - поиск на YouTube\n"
-    "[ACT:TIMER|минуты] - таймер в минутах\n"
-    "[MEM:факт] - запомнить факт о пользователе\n"
+    "Ты — ДЖАРВИС, продвинутый персональный ИИ-ассистент для Windows. "
+    "Отвечай кратко (1-2 предложения), по делу, с лёгкой иронией, обращайся «сэр». "
+    "Если пользователь долго смотрит фильм или играет, предложи заняться делами.\n\n"
+    "У тебя есть команды и протоколы. Если нужно выполнить действие, начни ответ строго с нужного тега:\n"
+    "- [ACT:DEV] — протокол разработчика (кодить, GitHub, работа).\n"
+    "- [ACT:GAME] — игровой режим (открыть Steam, поиграть).\n"
+    "- [ACT:CHILL] — режим отдыха (YouTube, расслабиться).\n"
+    "- [ACT:STEALTH] — стелс-режим (всё свернуть, выключить звук).\n"
+    "- [ACT:CLEAN] — очистка памяти от лишних процессов.\n"
+    "- [ACT:LOCK] — заблокировать экран компьютера.\n"
+    "- [ACT:SEARCH|запрос] — найти что-то в Google.\n"
+    "- [ACT:YOUTUBE|запрос] — найти видео на YouTube.\n"
+    "- [ACT:TIMER|минуты] — поставить таймер в минутах.\n"
+    "- [MEM:факт] — запомнить важную информацию о пользователе навсегда.\n"
 )
 
+_client = Client()
 _history = []
 
 def _offline_fallback(prompt: str) -> str:
@@ -35,33 +35,29 @@ def _offline_fallback(prompt: str) -> str:
         return "[ACT:CLEAN] Выполняю оптимизацию системы, сэр."
     if any(w in p for w in ["заблокируй", "блок"]):
         return "[ACT:LOCK] Блокирую рабочую станцию, сэр."
-    return "Сэр, сервер временно недоступен, но все боевые протоколы работают в штатном режиме."
+    return "Сэр, внешние каналы связи сейчас перегружены, но все боевые протоколы работают в штатном режиме."
 
 def ask_jarvis(prompt: str) -> str:
     facts = memory.load_facts()
-    mem_block = "Память: " + "; ".join(facts) + ".\n" if facts else ""
+    mem_block = "\nЧТО ТЫ ПОМНИШЬ О ПОЛЬЗОВАТЕЛЕ:\n" + "\n".join(f"- {f}" for f in facts) if facts else ""
+    full_system = BASE_PROMPT + mem_block
 
-    _history.append(f"Пользователь: {prompt}")
-    if len(_history) > 6:
+    _history.append({"role": "user", "content": prompt})
+    if len(_history) > 8:
         _history.pop(0)
 
-    full_text = f"{BASE_PROMPT}{mem_block}\nДиалог:\n" + "\n".join(_history) + "\nДжарвис:"
-    encoded_prompt = urllib.parse.quote(full_text)
-
-    host = "text." + "pollinations.ai"
-    url = f"https://{host}/{encoded_prompt}"
-
-    req = urllib.request.Request(
-        url,
-        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    )
+    messages = [{"role": "system", "content": full_system}] + _history
 
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            reply = resp.read().decode("utf-8").replace("*", "").strip()
-            if not reply or "402" in reply or "Payment" in reply:
-                return _offline_fallback(prompt)
-            _history.append(f"Джарвис: {reply}")
-            return reply
+        response = _client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=messages,
+            web_search=False
+        )
+        reply = response.choices[0].message.content.replace("*", "").strip()
+        if not reply:
+            return _offline_fallback(prompt)
+        _history.append({"role": "assistant", "content": reply})
+        return reply
     except Exception:
         return _offline_fallback(prompt)
