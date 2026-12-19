@@ -1,227 +1,120 @@
-import ctypes
+import datetime
 import json
 import os
-import threading
-import time
-import urllib.parse
-import urllib.request
-import webbrowser
+import subprocess
+from pathlib import Path
 
-user32 = ctypes.windll.user32
+NOTES_PATH = Path("data/notes.json")
 
-# Коды клавиш Windows
-VK_TAB = 0x09
-VK_MENU = 0x12      # Alt
-VK_SHIFT = 0x10
-VK_CONTROL = 0x11
-VK_ESCAPE = 0x1B
-VK_F4 = 0x73
-VK_LWIN = 0x5B
-VK_D = 0x44
-VK_E = 0x45
-VK_I = 0x49
-VK_S = 0x53
-VK_VOLUME_MUTE = 0xAD
-VK_VOLUME_DOWN = 0xAE
-VK_VOLUME_UP = 0xAF
 
-SW_MINIMIZE = 6
-SW_MAXIMIZE = 3
-
-WMO_CODES = {
-    0: "ясно", 1: "преимущественно ясно", 2: "переменная облачность", 3: "пасмурно",
-    45: "туман", 48: "изморозь", 51: "слабая морось", 53: "морось", 55: "сильная морось",
-    61: "небольшой дождь", 63: "дождь", 65: "сильный дождь",
-    71: "небольшой снег", 73: "снег", 75: "сильный снег", 77: "снежные зёрна",
-    80: "ливень", 81: "сильный ливень", 85: "снегопад", 86: "сильный снегопад",
-    95: "гроза", 96: "гроза с градом"
-}
-
-def _press_key(hex_key):
-    user32.keybd_event(hex_key, 0, 0, 0)
-    time.sleep(0.02)
-    user32.keybd_event(hex_key, 0, 2, 0)
-
-def _combo(*keys):
-    for k in keys:
-        user32.keybd_event(k, 0, 0, 0)
-        time.sleep(0.02)
-    for k in reversed(keys):
-        user32.keybd_event(k, 0, 2, 0)
-        time.sleep(0.02)
-
-def set_volume_level(percent: int):
-    for _ in range(50):
-        _press_key(VK_VOLUME_DOWN)
-    for _ in range(int(percent / 2)):
-        _press_key(VK_VOLUME_UP)
-
-def get_weather(city: str = "") -> str:
-    target_city = city.strip() or "Новокузнецк"
+def _load_notes() -> list[dict]:
+    if not NOTES_PATH.exists():
+        return []
     try:
-        # 1. Находим координаты города через Open-Meteo Geocoding
-        q = urllib.parse.quote(target_city)
-        geo_url = f"https://open-meteo.com{q}&count=1&language=ru&format=json"
-        req_geo = urllib.request.Request(geo_url, headers={"User-Agent": "JarvisHUD/2.0"})
-        with urllib.request.urlopen(req_geo, timeout=10) as resp:
-            geo_data = json.loads(resp.read().decode("utf-8"))
-
-        if not geo_data.get("results"):
-            return f"Сэр, город {target_city} не найден на метеокарте."
-
-        loc = geo_data["results"][0]
-        lat, lon, city_name = loc["latitude"], loc["longitude"], loc["name"]
-
-        # 2. Запрашиваем текущую погоду по координатам
-        w_url = (
-            f"https://open-meteo.com?"
-            f"latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,weather_code,wind_speed_10m&wind_speed_unit=ms"
-        )
-        req_w = urllib.request.Request(w_url, headers={"User-Agent": "JarvisHUD/2.0"})
-        with urllib.request.urlopen(req_w, timeout=10) as resp:
-            w_data = json.loads(resp.read().decode("utf-8"))
-
-        curr = w_data["current"]
-        temp = round(curr["temperature_2m"])
-        feels = round(curr["apparent_temperature"])
-        wind = round(curr["wind_speed_10m"])
-        desc = WMO_CODES.get(curr["weather_code"], "без существенных осадков")
-
-        sign_t = "+" if temp > 0 else ""
-        sign_f = "+" if feels > 0 else ""
-        return f"Сэр, в городе {city_name} сейчас {desc}, температура {sign_t}{temp} градусов, ощущается как {sign_f}{feels}, ветер {wind} метров в секунду."
+        data = json.loads(NOTES_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
     except Exception:
-        return "Сэр, метеодатчики временно недоступны."
+        return []
 
-def execute_action(action_type: str, arg: str = "", on_speak=None) -> str:
-    act = action_type.upper()
 
-    # --- БОЕВЫЕ ПРОТОКОЛЫ ---
-    if act == "DEV":
-        _combo(VK_LWIN, VK_D)
-        time.sleep(0.3)
-        set_volume_level(40)
-        webbrowser.open("https://github.com")
-        return "ПРОТОКОЛ: РАЗРАБОТЧИК"
+def _save_notes(notes: list[dict]) -> None:
+    NOTES_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = NOTES_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, NOTES_PATH)
 
-    elif act == "GAME":
-        _combo(VK_LWIN, VK_D)
-        time.sleep(0.3)
-        set_volume_level(85)
-        os.system("start steam://open/games")
-        return "ПРОТОКОЛ: ИГРОВОЙ РЕЖИМ"
 
-    elif act == "CHILL":
-        set_volume_level(80)
-        webbrowser.open("https://youtube.com")
-        return "ПРОТОКОЛ: ОТДЫХ"
+def add_note(text: str) -> str:
+    text = text.strip()
+    if not text:
+        return "Нечего записывать, сэр."
+    notes = _load_notes()
+    notes.append({
+        "time": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "text": text,
+    })
+    _save_notes(notes)
+    return f"Записал: «{text}»."
 
-    elif act == "STEALTH":
-        _press_key(VK_VOLUME_MUTE)
-        _combo(VK_LWIN, VK_D)
-        return "ПРОТОКОЛ: СТЕЛС"
 
-    elif act == "CLEAN":
-        os.system("taskkill /f /im msedge.exe >nul 2>&1")
-        return "ПРОТОКОЛ: ОПТИМИЗАЦИЯ"
+def list_notes() -> str:
+    notes = _load_notes()
+    if not notes:
+        return "Заметок пока нет."
+    tail = notes[-5:]
+    return " / ".join(f"[{n['time']}] {n['text']}" for n in tail)
 
-    # --- УПРАВЛЕНИЕ ОКНАМИ ---
-    elif act == "MIN_ACTIVE":
-        hwnd = user32.GetForegroundWindow()
-        if hwnd:
-            user32.ShowWindow(hwnd, SW_MINIMIZE)
-        return "ОКНО СВЕРНУТО"
 
-    elif act == "MAX_ACTIVE":
-        hwnd = user32.GetForegroundWindow()
-        if hwnd:
-            user32.ShowWindow(hwnd, SW_MAXIMIZE)
-        return "ОКНО РАЗВЁРНУТО"
+def take_screenshot() -> str:
+    out_dir = Path("data/screenshots")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    filename = out_dir / f"shot_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.png"
+    try:
+        from PIL import ImageGrab
+        img = ImageGrab.grab()
+        img.save(filename)
+        return f"Скриншот сохранён: {filename}"
+    except Exception as exc:
+        return f"Не удалось сделать скриншот ({exc}). Убедись, что установлен Pillow."
 
-    elif act == "CLOSE_ACTIVE":
-        _combo(VK_MENU, VK_F4)
-        return "ОКНО ЗАКРЫТО"
 
-    elif act == "SWITCH_WIN":
-        _combo(VK_MENU, VK_TAB)
-        return "ПЕРЕКЛЮЧЕНИЕ ОКНА"
+def get_clipboard_text() -> str:
+    try:
+        cmd = ["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=4)
+        text = (res.stdout or "").strip()
+        return text[:1500] if text else "Буфер обмена пуст."
+    except Exception as exc:
+        return f"Ошибка чтения буфера: {exc}"
 
-    # --- СИСТЕМНЫЕ ФУНКЦИИ WINDOWS ---
-    elif act == "VOL_UP":
-        for _ in range(5):
-            _press_key(VK_VOLUME_UP)
-        return "ГРОМКОСТЬ ВЫШЕ"
 
-    elif act == "VOL_DOWN":
-        for _ in range(5):
-            _press_key(VK_VOLUME_DOWN)
-        return "ГРОМКОСТЬ НИЖЕ"
+def set_mute(mute: bool) -> str:
+    # Виртуальная клавиша VK_VOLUME_MUTE через PowerShell / nircmd-альтернативу
+    script = (
+        "$wsh = New-Object -ComObject WScript.Shell; "
+        "$wsh.SendKeys([char]173)"
+    )
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", script], timeout=4, check=False)
+        return "Звук приглушён / переключён." if mute else "Состояние звука переключено."
+    except Exception as exc:
+        return f"Не удалось изменить звук: {exc}"
 
-    elif act == "MUTE":
-        _press_key(VK_VOLUME_MUTE)
-        return "ЗВУК ПЕРЕКЛЮЧЁН"
 
-    elif act == "SCREENSHOT":
-        _combo(VK_LWIN, VK_SHIFT, VK_S)
-        return "ИНСТРУМЕНТ СКРИНШОТА"
+def run_protocol(name: str, hud=None) -> str:
+    key = (name or "").strip().lower()
 
-    elif act == "TASKMGR":
-        _combo(VK_CONTROL, VK_SHIFT, VK_ESCAPE)
-        return "ДИСПЕТЧЕР ЗАДАЧ"
+    if key in {"работа", "код", "work"}:
+        if hud:
+            hud.set_state("ПРОТОКОЛ: КОД", "#00f0ff", "Запускаю рабочее окружение.")
+        return "Протокол «Работа» активирован: проверь открытые IDE и вкладки."
 
-    elif act == "EXPLORER":
-        _combo(VK_LWIN, VK_E)
-        return "ПРОВОДНИК ОТКРЫТ"
+    if key in {"игра", "game"}:
+        try:
+            subprocess.run(["powercfg", "/setactive", "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"], timeout=4, check=False)
+        except Exception:
+            pass
+        if hud:
+            hud.set_state("COMBAT / GAME", "#ff9900", "Режим максимальной производительности.")
+        return "Протокол «Игра»: запрошен профиль высокой производительности."
 
-    elif act == "SETTINGS":
-        _combo(VK_LWIN, VK_I)
-        return "ПАРАМЕТРЫ WINDOWS"
+    if key in {"очистка", "clean"}:
+        temp_dir = Path(os.environ.get("TEMP", ""))
+        removed = 0
+        if temp_dir.exists():
+            for item in temp_dir.iterdir():
+                try:
+                    if item.is_file():
+                        item.unlink()
+                        removed += 1
+                except Exception:
+                    continue
+        return f"Протокол «Очистка»: удалено временных файлов — {removed}."
 
-    # --- ПИТАНИЕ ПК ---
-    elif act == "LOCK":
-        user32.LockWorkStation()
-        return "ЭКРАН ЗАБЛОКИРОВАН"
+    if key in {"тишина", "silent"}:
+        msg = set_mute(True)
+        if hud:
+            hud.set_state("STEALTH", "#6aa6ff", "Режим тишины активен.")
+        return f"Протокол «Тишина»: {msg}"
 
-    elif act == "SLEEP":
-        os.system("rundll32.exe powrprof.dll,SetSuspendState 0,1,0")
-        return "СПЯЩИЙ РЕЖИМ"
-
-    elif act == "SHUTDOWN":
-        os.system("shutdown /s /t 30")
-        return "ВЫКЛЮЧЕНИЕ ЧЕРЕЗ 30 СЕК."
-
-    elif act == "RESTART":
-        os.system("shutdown /r /t 30")
-        return "ПЕРЕЗАГРУЗКА ЧЕРЕЗ 30 СЕК."
-
-    elif act == "CANCEL_OFF":
-        os.system("shutdown /a")
-        return "ОТКЛЮЧЕНИЕ ОТМЕНЕНО"
-
-    # --- ИНТЕРНЕТ, ПОГОДА И ТАЙМЕР ---
-    elif act == "WEATHER":
-        weather_text = get_weather(arg)
-        if on_speak:
-            on_speak(weather_text)
-        return "СВОДКА ПОГОДЫ"
-
-    elif act == "SEARCH" and arg:
-        q = urllib.parse.quote(arg)
-        webbrowser.open("https://" + "google.com" + q)
-        return f"ПОИСК: {arg[:18]}"
-
-    elif act == "YOUTUBE" and arg:
-        q = urllib.parse.quote(arg)
-        webbrowser.open("https://" + "youtube.com" + q)
-        return f"YOUTUBE: {arg[:18]}"
-
-    elif act == "TIMER" and arg.isdigit():
-        minutes = int(arg)
-        def _timer_thread():
-            time.sleep(minutes * 60)
-            if on_speak:
-                on_speak(f"Сэр, время вышло! Прошло {minutes} минут.")
-        threading.Thread(target=_timer_thread, daemon=True).start()
-        return f"ТАЙМЕР: {minutes} МИН."
-
-    return ""
+    return f"Неизвестный протокол «{name}». Доступны: работа, игра, очистка, тишина."
